@@ -232,7 +232,11 @@ def build_async_metrics(
         },
     }
     if isinstance(raw.get("commands"), Mapping):
-        metrics["commands"].update(_json_value(raw["commands"]))
+        raw_commands = _json_value(raw["commands"])
+        raw_expired = _counter(raw_commands.get("expired"))
+        runtime_expired = metrics["commands"]["expired"]
+        metrics["commands"].update(raw_commands)
+        metrics["commands"]["expired"] = max(runtime_expired, raw_expired)
     return metrics
 
 

@@ -8,6 +8,7 @@ from threading import RLock
 from typing import Any
 import uuid
 
+from async_runtime.packet import values_equal
 from async_server.protocol import Request, Response
 
 
@@ -58,7 +59,7 @@ class ClientSession:
         if cached is None:
             return None
         original, response = cached
-        if original != request.to_dict():
+        if not values_equal(original, request.to_dict()):
             raise DuplicateRequestError(f"request_id {request.request_id!r} was reused with different content")
         self._responses.move_to_end(request.request_id)
         return response

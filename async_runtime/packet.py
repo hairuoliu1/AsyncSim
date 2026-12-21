@@ -94,3 +94,47 @@ class EpisodeInfo:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _is_array_like(value: Any) -> bool:
+    return hasattr(value, "shape") and hasattr(value, "dtype") and callable(getattr(value, "tobytes", None))
+
+
+def values_equal(left: Any, right: Any) -> bool:
+    """不引入 NumPy 依赖地比较嵌套容器、数据包和类数组负载是否相等。"""
+    if left is right:
+        return True
+    if isinstance(left, StreamPacket) and isinstance(right, StreamPacket):
+        return (
+            left.episode_id == right.episode_id
+            and left.stream == right.stream
+            and left.seq == right.seq
+            and left.capture_ts == right.capture_ts
+            and left.available_ts == right.available_ts
+            and left.wall_ts_ns == right.wall_ts_ns
+            and values_equal(left.payload, right.payload)
+            and values_equal(left.metadata, right.metadata)
+        )
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        if len(left) != len(right) or set(left) != set(right):
+            return False
+        return all(values_equal(left[key], right[key]) for key in left)
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        if type(left) is not type(right) or len(left) != len(right):
+            return False
+        return all(values_equal(a, b) for a, b in zip(left, right, strict=True))
+    left_array = _is_array_like(left)
+    right_array = _is_array_like(right)
+    if left_array or right_array:
+        if not (left_array and right_array):
+            return False
+        return (
+            type(left) is type(right)
+            and left.shape == right.shape
+            and left.dtype == right.dtype
+            and left.tobytes() == right.tobytes()
+        )
+    try:
+        return bool(left == right)
+    except (TypeError, ValueError):
+        return False

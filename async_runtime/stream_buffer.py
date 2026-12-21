@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 import math
 
-from async_runtime.packet import DuplicateSequenceError, StreamPacket
+from async_runtime.packet import DuplicateSequenceError, StreamPacket, values_equal
 
 
 class BufferOverflowError(BufferError):
@@ -72,7 +72,7 @@ class StreamBuffer:
             raise ValueError(f"packet stream {packet.stream!r} does not match {self.stream!r}")
         existing = self._packets.get(packet.seq)
         if existing is not None:
-            if existing != packet:
+            if not values_equal(existing, packet):
                 raise DuplicateSequenceError(f"sequence {packet.seq} already exists in stream {self.stream}")
             self._duplicate += 1
             return False

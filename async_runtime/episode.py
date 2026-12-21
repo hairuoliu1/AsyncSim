@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from enum import StrEnum
+import hashlib
 import itertools
 import math
-from dataclasses import replace
 from typing import Any
 
-from async_runtime.canonical_command import CanonicalCommand, CommandBuffer
 from async_runtime.action_chunk import ActionChunkBuffer, CanonicalActionChunk
+from async_runtime.canonical_command import CanonicalCommand, CommandBuffer
 from async_runtime.clock import DeterministicClock, SimClock
 from async_runtime.latency import LatencyModel
 from async_runtime.metrics import MetricsRecorder
 from async_runtime.packet import EpisodeInfo, StreamPacket
 from async_runtime.scheduler import StreamScheduler
 from async_runtime.stream_buffer import StreamBuffer
+
+
+def _stream_latency_seed(seed: int | None, stream: str) -> int | None:
+    """按 episode 种子和流名称派生可复现且跨模态独立的随机种子。"""
+    if seed is None:
+        return None
+    digest = hashlib.sha256(f"{seed}:{stream}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
 
 
 class EpisodeState(StrEnum):
@@ -259,8 +268,8 @@ class AsyncEpisodeRuntime:
             pending.clear()
         for stream in self._seq_by_stream:
             self._seq_by_stream[stream] = 0
-        for latency in self._latency_models.values():
-            latency.reset(seed)
+        for stream, latency in self._latency_models.items():
+            latency.reset(_stream_latency_seed(seed, stream))
         self.command_buffer.reset()
         self.action_chunks.reset()
         self._chunk_mode = False
@@ -369,18 +378,27 @@ class AsyncEpisodeRuntime:
             reason = "command_mode_conflict"
         elif command.apply_after_sim_ts + self.command_delay_s >= command.expires_at_sim_ts:
             reason = "expired"
+            self.action_chunks.expired += len(chunk.commands)
+            self.metrics_recorder.record_command_expired(len(chunk.commands))
         elif command.action_space != self.command_action_space:
             reason = "action_space_mismatch"
-        elif {k:len(v) for k,v in command.groups.items()} != self._command_group_dims:
+        elif {k: len(v) for k, v in command.groups.items()} != self._command_group_dims:
             reason = "group_mismatch"
         else:
-            chunk = replace(chunk, commands=tuple(replace(c,
-                apply_after_sim_ts=c.apply_after_sim_ts + self.command_delay_s) for c in chunk.commands))
+            chunk = replace(
+                chunk,
+                commands=tuple(
+                    replace(c, apply_after_sim_ts=c.apply_after_sim_ts + self.command_delay_s)
+                    for c in chunk.commands
+                ),
+            )
             reason = self.action_chunks.submit(chunk, self.clock.now())
             if reason == "accepted":
                 self._chunk_mode = True
                 for _ in chunk.commands:
                     self.metrics_recorder.record_command_submitted()
+            elif reason == "expired":
+                self.metrics_recorder.record_command_expired(len(chunk.commands))
         return {"episode_id":command.episode_id, "plan_id":command.plan_id,
                 "command_seq":command.command_seq, "action_count":len(chunk.commands),
                 "accepted":reason in {"accepted", "duplicate"}, "reason":reason}
@@ -470,19 +488,32 @@ class AsyncEpisodeRuntime:
             stats = buffer.stats().to_dict()
             stats["pending_delivery"] = len(self._pending_stream_packets[stream])
             buffer_metrics[stream] = stats
+        runtime_snapshot = self.metrics_recorder.snapshot()
+        if self._chunk_mode:
+            pending_count = (
+                len(self.action_chunks.pending.commands)
+                if self.action_chunks.pending is not None
+                else 0
+            )
+            if self.action_chunks.active is not None:
+                pending_count += max(0, len(self.action_chunks.active.commands) - self.action_chunks.index)
+            applied_seq = self._last_applied_seq
+        else:
+            pending_count = len(self.command_buffer.pending)
+            applied_seq = self.command_buffer.applied_seq
         return {
             "episode_id": self.episode_id,
             "state": self.state.value,
             "sim_ts": self.clock.now(),
             "streams": buffer_metrics,
             "commands": {
-                "pending": len(self.command_buffer.pending),
-                "applied_seq": self.command_buffer.applied_seq,
-                "expired": self.command_buffer.expired,
+                "pending": pending_count,
+                "applied_seq": applied_seq,
+                "expired": runtime_snapshot["commands"]["expired"],
                 "last_applied": self._last_command_applied,
             },
-            "runtime": self.metrics_recorder.snapshot(),
-            "action_chunk": {**self.action_chunk_status(), "history":self.action_chunks.history},
+            "runtime": runtime_snapshot,
+            "action_chunk": {**self.action_chunk_status(), "history": self.action_chunks.history},
         }
 
     def result(self) -> dict[str, Any]:
@@ -547,14 +578,21 @@ class AsyncEpisodeRuntime:
         if self._command_ready is not None and not self._command_ready():
             return
         if self._chunk_mode:
+            expired_before = self.action_chunks.expired
             command = self.action_chunks.next_command(sim_ts)
+            if self.action_chunks.expired > expired_before:
+                self.metrics_recorder.record_command_expired(self.action_chunks.expired - expired_before)
             if command is not None:
                 self._command_handler(command)
                 self.metrics_recorder.record_command_applied(command.issued_sim_ts, sim_ts)
                 self._last_applied_seq = command.command_seq
-                self._last_command_applied = {"command_seq":command.command_seq,
-                    "plan_id":command.plan_id, "issued_sim_ts":command.issued_sim_ts,
-                    "applied_sim_ts":sim_ts, "latency_s":sim_ts-command.issued_sim_ts}
+                self._last_command_applied = {
+                    "command_seq": command.command_seq,
+                    "plan_id": command.plan_id,
+                    "issued_sim_ts": command.issued_sim_ts,
+                    "applied_sim_ts": sim_ts,
+                    "latency_s": sim_ts - command.issued_sim_ts,
+                }
             return
         expired_before = self.command_buffer.expired
         command, expired_hold = self.command_buffer.tick(sim_ts)

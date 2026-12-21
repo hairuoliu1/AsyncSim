@@ -60,6 +60,7 @@ class ActionChunkBuffer:
         self.last_seq = -1
         self.last_completed_plan_id = None
         self.last_completed_command_seq = None
+        self.expired = 0
         self.seen = {}
         self.history = []
         self._records = {}
@@ -72,6 +73,7 @@ class ActionChunkBuffer:
         if first.command_seq <= self.last_seq:
             return "stale"
         if first.expires_at_sim_ts <= now:
+            self.expired += len(chunk.commands)
             return "expired"
         if first.issued_sim_ts > now + 1e-12:
             return "future_issued"
@@ -94,7 +96,11 @@ class ActionChunkBuffer:
             raise RuntimeError("previous native action has not completed")
         pending = self.pending
         if pending is not None and pending.first.expires_at_sim_ts <= now:
-            self._records[pending.first.command_seq]["status"] = "expired_before_start"
+            self._records[pending.first.command_seq].update(
+                status="expired_before_start",
+                discarded_unstarted=len(pending.commands),
+            )
+            self.expired += len(pending.commands)
             self.pending = pending = None
         if pending is not None and pending.first.apply_after_sim_ts <= now:
             if self.active is not None and self.index < len(self.active.commands):
