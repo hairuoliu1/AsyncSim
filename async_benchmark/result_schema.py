@@ -155,6 +155,18 @@ def profile_sha256(profile: AsyncProfile | Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def profile_runtime_sha256(profile: AsyncProfile | Mapping[str, Any]) -> str:
+    """计算决定服务端运行时行为（时钟、命令时延、异步流配置）的规范摘要。"""
+    data = profile.to_dict() if isinstance(profile, AsyncProfile) else dict(profile)
+    runtime_fields = {
+        key: data[key]
+        for key in ("schema_version", "clock", "commands", "streams")
+        if key in data
+    }
+    encoded = json.dumps(_json_value(runtime_fields), sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def build_async_metrics(
     runtime_metrics: Mapping[str, Any] | None,
     audit: Mapping[str, Any] | None = None,

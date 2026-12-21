@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from async_benchmark.profile_loader import AsyncProfile
+from async_benchmark.result_schema import profile_runtime_sha256, profile_sha256
 from async_benchmark.runner import BenchmarkRequest, EpisodeOutcome
 
 
@@ -44,6 +46,7 @@ class AsyncSimRuntimeBenchmarkExecutor:
         self.timeout_s = timeout_s
         self.request_timeout_s = request_timeout_s
         self.max_actions = max_actions
+        self._custom_runtime_factory = runtime_factory is not None
         if runtime_factory is None and self.config["robot"]["options"].get("motor_control_config"):
             from manimux.runtime.compat_motor import CompatibleMotorRuntime
             runtime_factory = CompatibleMotorRuntime
@@ -64,6 +67,38 @@ class AsyncSimRuntimeBenchmarkExecutor:
         if missing:
             raise ValueError(f"profile lacks ManiMux observation streams: {sorted(missing)}")
 
+    @staticmethod
+    def verify_server_profile(health: Mapping[str, Any], *, task: str, profile: AsyncProfile) -> None:
+        """当服务端通过 health 声明 profile 摘要时，校验其与当前评测配置一致。"""
+        server_profile = health.get("profile")
+        if server_profile is None:
+            return
+        if not isinstance(server_profile, Mapping):
+            raise ValueError("AsyncSim server health.profile must be a mapping")
+        server_task = server_profile.get("task")
+        if server_task is not None and server_task != task:
+            raise ValueError(
+                f"AsyncSim server task {server_task!r} does not match benchmark task {task!r}"
+            )
+        server_runtime_sha = server_profile.get("runtime_sha256")
+        server_sha = server_profile.get("sha256")
+        if server_runtime_sha is not None:
+            expected_runtime_sha = profile_runtime_sha256(profile)
+            if server_runtime_sha != expected_runtime_sha:
+                raise ValueError(
+                    "AsyncSim server profile runtime mismatch: "
+                    f"server={server_profile.get('name')!r} ({server_runtime_sha[:12]}), "
+                    f"client={profile.name!r} ({expected_runtime_sha[:12]})"
+                )
+        elif server_sha is not None:
+            expected_sha = profile_sha256(profile)
+            if server_sha != expected_sha:
+                raise ValueError(
+                    "AsyncSim server profile mismatch: "
+                    f"server={server_profile.get('name')!r} ({server_sha[:12]}), "
+                    f"client={profile.name!r} ({expected_sha[:12]})"
+                )
+
     async def run(self, request: BenchmarkRequest) -> EpisodeOutcome:
         if request.condition.kind != "async" or request.condition.profile is None:
             raise ValueError("AsyncSimRuntime benchmark requires an async profile")
@@ -73,15 +108,30 @@ class AsyncSimRuntimeBenchmarkExecutor:
 
         client = AsyncSimClient(config["robot"]["options"]["endpoint"], timeout_s=self.request_timeout_s)
         runtime = self.runtime_factory(config, client=client)
-        run = await asyncio.to_thread(
-            runtime.run_policy, seed=request.seed,
-            recording_directory=request.output_directory,
-            max_steps=min(
-                config["run"].get("max_command_submissions", config["run"]["max_control_steps"]),
-                self.max_actions,
-            ),
-            timeout_s=self.timeout_s,
-        )
+
+        def _execute() -> dict[str, Any]:
+            if not self._custom_runtime_factory:
+                client.connect()
+                try:
+                    self.verify_server_profile(
+                        client.health(),
+                        task=request.task,
+                        profile=request.condition.profile,
+                    )
+                except BaseException:
+                    client.close()
+                    raise
+            return runtime.run_policy(
+                seed=request.seed,
+                recording_directory=request.output_directory,
+                max_steps=min(
+                    config["run"].get("max_command_submissions", config["run"]["max_control_steps"]),
+                    self.max_actions,
+                ),
+                timeout_s=self.timeout_s,
+            )
+
+        run = await asyncio.to_thread(_execute)
         raw = run["asyncsim_result"]
         if raw["state"] not in {"succeeded", "failed", "finished"}:
             raise RuntimeError(f"AsyncSim episode did not terminate: {raw['state']}")

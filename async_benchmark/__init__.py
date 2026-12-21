@@ -15,6 +15,7 @@ from async_benchmark.result_schema import (
     BenchmarkManifest,
     EpisodeResult,
     build_async_metrics,
+    profile_runtime_sha256,
     profile_sha256,
 )
 from async_benchmark.robodojo_runtime import RoboDojoRuntimeBundle, build_robodojo_runtime
@@ -52,6 +53,7 @@ __all__ = [
     "discover_runs",
     "dump_profile",
     "load_profile",
+    "profile_runtime_sha256",
     "profile_sha256",
     "summarize_runs",
     "write_summary",

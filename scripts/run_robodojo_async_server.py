@@ -63,13 +63,20 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _serve(args: argparse.Namespace, simulation_app) -> None:
-    from async_benchmark import build_robodojo_runtime, load_profile
+    from async_benchmark import build_robodojo_runtime, load_profile, profile_runtime_sha256, profile_sha256
     from async_server.robodojo import build_robodojo_config, create_async_robodojo_env, layout_seed_batch
     from async_server.runtime import SimulatorLoop
     from async_server.server import AsyncSimServer
     from async_server.transport import WebSocketTransport, WebSocketTransportThread
 
     profile = load_profile(args.profile)
+    server_profile = {
+        "name": profile.name,
+        "condition": profile.condition,
+        "sha256": profile_sha256(profile),
+        "runtime_sha256": profile_runtime_sha256(profile),
+        "task": args.task_name,
+    }
 
     def runtime_factory():
         env = None
@@ -114,7 +121,7 @@ def _serve(args: argparse.Namespace, simulation_app) -> None:
     )
     transport = WebSocketTransportThread(
         WebSocketTransport(
-            AsyncSimServer(simulator, recording_root=args.recording_root),
+            AsyncSimServer(simulator, recording_root=args.recording_root, profile_info=server_profile),
             host=args.host, port=args.port,
             ping_timeout_s=max(20.0, args.startup_timeout),
         ),
@@ -125,7 +132,8 @@ def _serve(args: argparse.Namespace, simulation_app) -> None:
         transport.start()
         print(
             f"[AsyncSim] ready uri={transport.uri} task={args.task_name} "
-            f"profile={profile.name} eval_seed={args.eval_seed}",
+            f"profile={profile.name} profile_sha256={server_profile['sha256'][:12]} "
+            f"eval_seed={args.eval_seed}",
             flush=True,
         )
 

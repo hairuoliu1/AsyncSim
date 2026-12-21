@@ -24,12 +24,17 @@ class AsyncSimServer:
     """校验协议并将仿真操作投递到唯一 simulator loop。"""
 
     def __init__(
-        self, simulator: SimulatorLoop, *, request_cache_size: int = 256,
+        self,
+        simulator: SimulatorLoop,
+        *,
+        request_cache_size: int = 256,
         recording_root: str | Path | None = None,
+        profile_info: Mapping[str, Any] | None = None,
     ):
         self.simulator = simulator
         self.sessions = SessionManager(cache_size=request_cache_size)
         self.recording_root = None if recording_root is None else Path(recording_root).resolve()
+        self.profile_info = self._validate_profile_info(profile_info)
 
     def open_session(self) -> ClientSession:
         return self.sessions.create()
@@ -96,6 +101,8 @@ class AsyncSimServer:
             result = self.simulator.call("health")
             result["session_id"] = session.session_id
             result["session_count"] = self.sessions.count()
+            if self.profile_info is not None:
+                result["profile"] = dict(self.profile_info)
             return result
         if request.op == "reset":
             result = self.simulator.call(
@@ -202,6 +209,19 @@ class AsyncSimServer:
             session.close()
             return result
         raise ProtocolError(f"unsupported operation {request.op!r}")
+
+    @classmethod
+    def _validate_profile_info(cls, value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        """校验服务端通过 health 暴露的可选 profile 身份摘要。"""
+        if value is None:
+            return None
+        if not isinstance(value, Mapping):
+            raise TypeError("profile_info must be a mapping or None")
+        normalized = dict(value)
+        for key in ("name", "condition", "sha256", "runtime_sha256", "task"):
+            if key in normalized and normalized[key] is not None:
+                cls._string(normalized[key], f"profile_info.{key}")
+        return normalized
 
     @staticmethod
     def _string(value: Any, name: str) -> str:

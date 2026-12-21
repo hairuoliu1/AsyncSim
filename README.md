@@ -121,7 +121,7 @@ commands:
 | `manimux_fixed_delay.yml` | 关节状态 3 ms、头部 RGB 80 ms、腕部 RGB 100 ms、命令应用 20 ms |
 | `jitter_drop.yml` | 在固定延迟上增加观测抖动与 RGB 随机丢帧；需核对实际模型所需 stream |
 
-服务端与 benchmark 必须使用同一 profile；当前没有服务端 profile hash 握手，不能只修改控制端的配置。历史报告中的同名 profile 可能使用不同参数，比较时应核对保存的有效配置。
+服务端与 benchmark 必须使用同一 profile；服务端现通过 `health` 响应上报 profile 摘要与任务名，benchmark 控制端启动前会校验运行时摘要一致，避免仅修改单侧配置。历史报告中的同名 profile 可能使用不同参数，比较时应核对保存的有效配置。
 
 - `capture_ts`：观测采集的仿真时间。
 - `available_ts`：观测经过注入延迟后可读的仿真时间；仅当 `available_ts <= sim_ts` 时进入可见缓存。

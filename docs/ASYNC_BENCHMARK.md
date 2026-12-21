@@ -71,8 +71,8 @@ python scripts/run_async_benchmark.py \
   --seeds 0 --output async_eval_result
 ```
 
-入口检查任务与所需 stream，但服务端还没有 profile hash 握手；必须由操作者确认
-server 与 benchmark 使用同一 profile。每个 run 的 `_audit.json`、
+入口检查任务、所需 stream，并在启动评测前通过 `health` 校验服务端上报的 profile
+运行时摘要与任务名是否一致（兼容不暴露 `profile` 字段的旧服务端）。每个 run 的 `_audit.json`、
 `_async_metrics.json`、`_manimux_config.json` 和 `_manifest.json` 可关联
 ManiMux request/plan、AsyncSim command ack 与 RoboDojo action count。
 未终止的 episode 不会写成成功结果。通用模板仍只经过 fake policy 和真实 Isaac
