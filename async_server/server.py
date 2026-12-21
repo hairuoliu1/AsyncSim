@@ -38,12 +38,16 @@ class AsyncSimServer:
         session = self.sessions.remove(session_id)
         if session is None or session.closed:
             return
-        if session.episode_id is not None:
-            try:
-                self.simulator.call("safe_hold", expected_episode=session.episode_id, session_id=session.session_id)
-            except (EpisodeMismatchError, SimulatorLoopError, TimeoutError):
-                pass
-        session.close()
+        try:
+            if session.episode_id is not None and session.owns_episode:
+                try:
+                    self.simulator.call(
+                        "safe_hold", expected_episode=session.episode_id, session_id=session.session_id
+                    )
+                except (EpisodeMismatchError, SimulatorLoopError, TimeoutError):
+                    pass
+        finally:
+            session.close()
 
     def handle_raw(self, session_id: str, data: Mapping[str, Any]) -> Response:
         request_id = data.get("request_id", "invalid-request") if isinstance(data, Mapping) else "invalid-request"
@@ -104,12 +108,12 @@ class AsyncSimServer:
                 episode_id=self._optional_string(payload.get("episode_id"), "episode_id"),
                 recording_directory=self._recording_directory(payload.get("recording_directory")),
             )
-            session.bind_episode(result["episode_id"])
+            session.bind_episode(result["episode_id"], owner=True)
             return result
         if request.op == "attach":
             episode_id = self._string(payload.get("episode_id"), "episode_id")
             self.simulator.call("streams", expected_episode=episode_id)
-            session.bind_episode(episode_id)
+            session.bind_episode(episode_id, owner=False)
             return {"episode_id": episode_id}
         if request.op == "subscribe":
             episode_id = session.require_episode()
@@ -159,9 +163,13 @@ class AsyncSimServer:
             if request_seq is None:
                 raise ProtocolError("policy snapshot requires request_seq")
             return self.simulator.call(
-                "policy_snapshot", expected_episode=session.require_episode(), streams=streams,
-                mode=self._string(payload.get("mode"), "mode"), session_id=session.session_id,
-                request_seq=request_seq, lease_timeout_s=float(payload.get("timeout_s", 300)),
+                "policy_snapshot",
+                expected_episode=session.require_episode(),
+                streams=streams,
+                mode=self._string(payload.get("mode"), "mode"),
+                session_id=session.session_id,
+                request_seq=request_seq,
+                lease_timeout_s=self._positive_float(payload.get("timeout_s", 300), "timeout_s"),
             )
         if request.op == "finish_inference":
             episode_id = session.require_episode()
@@ -197,9 +205,16 @@ class AsyncSimServer:
         if request.op == "close":
             episode_id = session.episode_id
             result: dict[str, Any] = {"closed": True}
-            if episode_id is not None:
-                result["episode"] = self.simulator.call("safe_hold", expected_episode=episode_id, session_id=session.session_id)
-            session.close()
+            try:
+                if episode_id is not None and session.owns_episode:
+                    try:
+                        result["episode"] = self.simulator.call(
+                            "safe_hold", expected_episode=episode_id, session_id=session.session_id
+                        )
+                    except EpisodeMismatchError:
+                        pass
+            finally:
+                session.close()
             return result
         raise ProtocolError(f"unsupported operation {request.op!r}")
 
@@ -249,10 +264,21 @@ class AsyncSimServer:
     def _optional_timestamp(value: Any, name: str) -> float | None:
         if value is None:
             return None
-        value = float(value)
-        if not math.isfinite(value) or value < 0.0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ProtocolError(f"{name} must be a finite non-negative number")
-        return value
+        number = float(value)
+        if not math.isfinite(number) or number < 0.0:
+            raise ProtocolError(f"{name} must be a finite non-negative number")
+        return number
+
+    @staticmethod
+    def _positive_float(value: Any, name: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ProtocolError(f"{name} must be a finite positive number")
+        number = float(value)
+        if not math.isfinite(number) or number <= 0.0:
+            raise ProtocolError(f"{name} must be a finite positive number")
+        return number
 
     @classmethod
     def _streams(cls, value: Any) -> tuple[str, ...]:

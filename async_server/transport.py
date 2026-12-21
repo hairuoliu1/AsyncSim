@@ -127,8 +127,14 @@ class WebSocketTransport:
                     response = await asyncio.to_thread(self.application.handle_raw, session.session_id, data)
                 except TransportError as exc:
                     response = self.application.error_response("invalid-request", "invalid_transport", exc)
-                await connection.send(MsgpackCodec.encode(response.to_dict()))
-                if close_after_response:
+                try:
+                    encoded = MsgpackCodec.encode(response.to_dict())
+                except TransportError as exc:
+                    fallback = self.application.error_response(response.request_id, "invalid_transport", exc)
+                    encoded = MsgpackCodec.encode(fallback.to_dict())
+                    close_after_response = False
+                await connection.send(encoded)
+                if close_after_response and response.ok:
                     break
         except ConnectionClosed:
             pass
@@ -175,7 +181,10 @@ class WebSocketTransportThread:
         loop = self._loop
         stop = self._stop
         if loop is not None and stop is not None:
-            loop.call_soon_threadsafe(stop.set)
+            try:
+                loop.call_soon_threadsafe(stop.set)
+            except RuntimeError:
+                pass
         if thread is None or thread is current_thread():
             return
         thread.join(self.startup_timeout_s if timeout_s is None else timeout_s)

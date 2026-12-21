@@ -21,9 +21,12 @@ class DuplicateRequestError(SessionError):
 
 @dataclass(slots=True)
 class ClientSession:
+    NON_CACHEABLE_OPS = frozenset({"read_snapshot", "policy_snapshot", "get_latest", "poll"})
+
     session_id: str
     cache_size: int = 256
     episode_id: str | None = None
+    owns_episode: bool = False
     subscriptions: set[str] = field(default_factory=set)
     closed: bool = False
     _responses: OrderedDict[str, tuple[dict[str, Any], Response]] = field(
@@ -32,9 +35,10 @@ class ClientSession:
         repr=False,
     )
 
-    def bind_episode(self, episode_id: str) -> None:
+    def bind_episode(self, episode_id: str, *, owner: bool = True) -> None:
         self._ensure_open()
         self.episode_id = episode_id
+        self.owns_episode = owner
         self.subscriptions.clear()
 
     def subscribe(self, streams: tuple[str, ...]) -> tuple[str, ...]:
@@ -64,6 +68,8 @@ class ClientSession:
         return response
 
     def remember(self, request: Request, response: Response) -> None:
+        if request.op in self.NON_CACHEABLE_OPS:
+            return
         self._responses[request.request_id] = (request.to_dict(), response)
         self._responses.move_to_end(request.request_id)
         while len(self._responses) > self.cache_size:

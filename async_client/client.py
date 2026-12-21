@@ -6,7 +6,10 @@ import asyncio
 from collections.abc import Mapping, Sequence
 import inspect
 import itertools
+import math
 from typing import Any
+
+from websockets.exceptions import ConnectionClosed
 
 try:
     from websockets.asyncio.client import ClientConnection, connect
@@ -15,7 +18,7 @@ except ImportError:  # Isaac Sim's pinned websockets 12 uses the legacy asyncio 
 
 from async_runtime.canonical_command import CanonicalCommand
 from async_server.protocol import Request, Response
-from async_server.transport import MsgpackCodec
+from async_server.transport import MsgpackCodec, TransportError
 
 _CONNECT_SUPPORTS_PROXY = "proxy" in inspect.signature(connect).parameters
 
@@ -38,8 +41,13 @@ class AsyncSimClient:
     ):
         if not isinstance(uri, str) or not uri.strip():
             raise ValueError("uri must be a non-empty string")
-        if timeout_s <= 0.0:
-            raise ValueError("timeout_s must be greater than zero")
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or not math.isfinite(timeout_s)
+            or timeout_s <= 0.0
+        ):
+            raise ValueError("timeout_s must be a finite number greater than zero")
         self.uri = uri
         self.timeout_s = float(timeout_s)
         self.max_size = max_size
@@ -77,11 +85,17 @@ class AsyncSimClient:
         request_id = request_id or f"request-{next(self._request_ids):08d}"
         request = Request(request_id, operation, {} if payload is None else payload)
         async with self._lock:
-            await asyncio.wait_for(connection.send(MsgpackCodec.encode(request.to_dict())), self.timeout_s)
-            raw_response = await asyncio.wait_for(connection.recv(), self.timeout_s)
-        response = Response.from_dict(MsgpackCodec.decode(raw_response))
-        if response.request_id != request.request_id:
-            raise RuntimeError(f"response request_id {response.request_id!r} does not match {request.request_id!r}")
+            try:
+                await asyncio.wait_for(connection.send(MsgpackCodec.encode(request.to_dict())), self.timeout_s)
+                raw_response = await asyncio.wait_for(connection.recv(), self.timeout_s)
+                response = Response.from_dict(MsgpackCodec.decode(raw_response))
+                if response.request_id != request.request_id:
+                    raise RuntimeError(
+                        f"response request_id {response.request_id!r} does not match {request.request_id!r}"
+                    )
+            except BaseException:
+                await self.disconnect()
+                raise
         if not response.ok:
             error = response.error or {}
             raise AsyncSimRemoteError(
@@ -165,6 +179,8 @@ class AsyncSimClient:
             return
         try:
             await self.request("close")
+        except (AsyncSimRemoteError, ConnectionClosed, OSError, RuntimeError, TimeoutError, TransportError):
+            pass
         finally:
             await self.disconnect()
 

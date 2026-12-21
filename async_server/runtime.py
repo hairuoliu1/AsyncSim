@@ -115,7 +115,7 @@ class SimulatorLoop:
         self._stop.set()
 
     def call(self, operation: str, *, timeout_s: float | None = None, **payload: Any) -> Any:
-        if not self.running:
+        if not self.running or self._stop.is_set():
             raise SimulatorLoopError("simulator loop is not running")
         command = _Command(operation=operation, payload=payload)
         self._commands.put(command)
@@ -170,9 +170,10 @@ class SimulatorLoop:
                 if self._stop.is_set():
                     break
                 if self._should_tick():
+                    tick_start = time.monotonic()
                     self._tick_once()
                     if self.tick_interval_s:
-                        self._service_between_ticks()
+                        self._service_between_ticks(tick_start + self.tick_interval_s)
                 elif not processed:
                     try:
                         command = self._commands.get(timeout=max(self.tick_interval_s, 0.001))
@@ -180,10 +181,14 @@ class SimulatorLoop:
                         continue
                     self._execute(command)
         finally:
+            self._stop.set()
+            self._fail_pending_commands(SimulatorLoopError("simulator loop stopped"))
             try:
                 self.runtime.close()
             except Exception as exc:
                 self._last_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self._fail_pending_commands(SimulatorLoopError("simulator loop stopped"))
 
     def _validate_runtime(self, runtime: AsyncEpisodeRuntime) -> None:
         if not isinstance(runtime, AsyncEpisodeRuntime):
@@ -225,11 +230,11 @@ class SimulatorLoop:
             "reset_attempts": self._reset_attempts,
         }
 
-    def _service_between_ticks(self) -> None:
-        """Serve RPCs during the existing pacing interval without extra physics."""
-        deadline = time.monotonic() + self.tick_interval_s
+    def _service_between_ticks(self, deadline: float | None = None) -> None:
+        """在剩余节拍周期内服务 RPC，不增加额外的物理等待。"""
+        target = time.monotonic() + self.tick_interval_s if deadline is None else deadline
         while not self._stop.is_set():
-            remaining = deadline - time.monotonic()
+            remaining = target - time.monotonic()
             if remaining <= 0:
                 return
             try:
@@ -237,6 +242,15 @@ class SimulatorLoop:
             except Empty:
                 return
             self._execute(command)
+
+    def _fail_pending_commands(self, error: Exception) -> None:
+        """loop 停止时快速唤醒所有排队等待中的调用方。"""
+        while True:
+            try:
+                command = self._commands.get_nowait()
+            except Empty:
+                return
+            command.result.put((False, error))
 
     def _drain_commands(self, limit: int = 64) -> bool:
         processed = False
