@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from enum import StrEnum
 import itertools
 import math
-from dataclasses import replace
 from typing import Any
 
-from async_runtime.canonical_command import CanonicalCommand, CommandBuffer
 from async_runtime.action_chunk import ActionChunkBuffer, CanonicalActionChunk
+from async_runtime.canonical_command import CanonicalCommand, CommandBuffer
 from async_runtime.clock import DeterministicClock, SimClock
 from async_runtime.latency import LatencyModel
 from async_runtime.metrics import MetricsRecorder
@@ -143,7 +143,9 @@ class AsyncEpisodeRuntime:
             raise TypeError("command handlers must be callable")
         if ready is not None and not callable(ready):
             raise TypeError("command readiness handler must be callable or None")
-        if chunk_action_dt_s is not None and (ready is None or not math.isfinite(chunk_action_dt_s) or chunk_action_dt_s <= 0):
+        if chunk_action_dt_s is not None and (
+            ready is None or not math.isfinite(chunk_action_dt_s) or chunk_action_dt_s <= 0
+        ):
             raise ValueError("chunk execution requires a completion gate and positive action period")
         if progress is not None and not callable(progress):
             raise TypeError("command progress handler must be callable")

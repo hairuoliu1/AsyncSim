@@ -1,7 +1,7 @@
 """Map physical motor positions without IK, scaling or interpolation."""
 
-import math
 from copy import deepcopy
+import math
 
 
 def physical_motor_control_factory(base):

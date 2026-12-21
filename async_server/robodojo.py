@@ -337,6 +337,7 @@ def create_async_robodojo_env(
         return AsyncRoboDojoEnv(config, app, **kwargs)
 
     from types import MethodType
+
     from omegaconf import OmegaConf
     from src.eval_client.eval_env import create_eval_env
 

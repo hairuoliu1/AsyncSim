@@ -162,8 +162,14 @@ class NativeEEFActionAdapter(ActionAdapter):
                 "robodojo_interpolation": True, "physics_during_inference": True,
                 "planner": "src.eval_client.eval_env.EvalEnv.take_action",
                 "commands": self.records, "native_physics_ticks": self.native_ticks,
-                "chunk_execution":None if not getattr(self, "_bound_runtime", None) or not self._bound_runtime._chunk_mode
-                    else {**self._bound_runtime.action_chunk_status(), "history":self._bound_runtime.action_chunks.history},
+                "chunk_execution": (
+                    None
+                    if not getattr(self, "_bound_runtime", None) or not self._bound_runtime._chunk_mode
+                    else {
+                        **self._bound_runtime.action_chunk_status(),
+                        "history": self._bound_runtime.action_chunks.history,
+                    }
+                ),
                 "discarded_pending_ticks": self.discarded_ticks}
 
 

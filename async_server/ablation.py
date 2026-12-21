@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 import time
-import uuid
 from typing import Any
+import uuid
 
 from async_runtime.clock import DeterministicClock
 from async_runtime.episode import AsyncEpisodeRuntime, EpisodeState

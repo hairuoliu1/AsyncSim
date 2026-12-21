@@ -1,0 +1,36 @@
+name: CPU checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv lock --check
+      - run: uv sync --python 3.11 --frozen --group dev
+      - run: uv run --no-sync ruff check async_runtime async_server async_client async_benchmark
+      - run: |
+          uv run --no-sync python -c "
+          from pathlib import Path
+          from async_benchmark.profile_loader import load_profile
+          profiles = sorted(Path('async_config/profiles').glob('*.yml'))
+          assert profiles, 'no profiles found'
+          for path in profiles:
+              load_profile(path)
+          print(f'Validated {len(profiles)} profiles')
+          "
+      - run: |
+          uv run --no-sync python -m unittest -v \
+            tests.test_async_runtime \
+            tests.test_async_server \
+            tests.test_canonical_protocol \
+            tests.test_async_benchmark \
+            tests.test_async_recording \
+            tests.test_async_eval_sharding \
+            tests.test_eval_layout_progress \
+            tests.test_eval_process_watchdog \
+            tests.test_eval_result_recovery \
+            tests.test_eval_stability_supervisor

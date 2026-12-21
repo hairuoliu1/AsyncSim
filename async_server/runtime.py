@@ -10,11 +10,11 @@ from threading import Event, Thread, current_thread
 import time
 from typing import Any
 
-from async_runtime.episode import AsyncEpisodeRuntime, EpisodeState
-from async_runtime.canonical_command import CanonicalCommand
 from async_runtime.action_chunk import CanonicalActionChunk
+from async_runtime.canonical_command import CanonicalCommand
+from async_runtime.episode import AsyncEpisodeRuntime, EpisodeState
+from async_server.ablation import IDLE_PAUSE_EXECUTION, MODES, AblationTransactions
 from async_server.health import HealthStatus
-from async_server.ablation import AblationTransactions, IDLE_PAUSE_EXECUTION, MODES
 
 
 class SimulatorLoopError(RuntimeError):
@@ -367,7 +367,9 @@ class SimulatorLoop:
     def _should_tick(self) -> bool:
         if self.ablation.expired():
             pause = self.ablation.pause
-            self.ablation.finish(self.runtime, token=pause["token"], session_id=pause["session_id"], reason="lease_expired")
+            self.ablation.finish(
+                self.runtime, token=pause["token"], session_id=pause["session_id"], reason="lease_expired"
+            )
             self._last_error = "inference pause lease expired; reset is required"
             self._auto_tick = False
             self.runtime.safe_hold()

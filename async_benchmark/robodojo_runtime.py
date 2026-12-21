@@ -109,8 +109,13 @@ def build_robodojo_runtime(
     actions = action_class(
         env,
         env_idx_list=env_idx_list,
-        meta_control_factory=(physical_motor_control_factory(meta_control_factory or ActionAdapter._load_meta_control_factory())
-                              if control_chain == "motor" else meta_control_factory),
+        meta_control_factory=(
+            physical_motor_control_factory(
+                meta_control_factory or ActionAdapter._load_meta_control_factory()
+            )
+            if control_chain == "motor"
+            else meta_control_factory
+        ),
         on_control_step=control_step_complete,
         control_dt_s=control_dt_s,
         canonical_mapper=mapper,

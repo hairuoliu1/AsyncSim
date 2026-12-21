@@ -47,7 +47,10 @@ class CanonicalCommand:
                 vector = tuple(values)
             except TypeError as exc:
                 raise PacketValidationError(f"group {name!r} must be a vector") from exc
-            if not vector or any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in vector):
+            if not vector or any(
+                isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v)
+                for v in vector
+            ):
                 raise PacketValidationError(f"group {name!r} must contain finite numeric values")
             groups[name] = tuple(float(v) for v in vector)
             if self.action_space == "eef_pose":

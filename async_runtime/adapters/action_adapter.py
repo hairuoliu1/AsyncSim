@@ -35,7 +35,12 @@ class ActionAdapter:
         num_envs = self._positive_int(getattr(env, "num_envs", None), "env.num_envs")
         self.num_envs = num_envs
         indices = (0,) if env_idx_list is None else tuple(env_idx_list)
-        if len(indices) != 1 or isinstance(indices[0], bool) or not isinstance(indices[0], int) or not 0 <= indices[0] < num_envs:
+        if (
+            len(indices) != 1
+            or isinstance(indices[0], bool)
+            or not isinstance(indices[0], int)
+            or not 0 <= indices[0] < num_envs
+        ):
             raise ValueError("canonical joint commands require exactly one valid environment index")
         self.env_idx = indices[0]
         self.meta_control_factory = meta_control_factory or self._load_meta_control_factory()

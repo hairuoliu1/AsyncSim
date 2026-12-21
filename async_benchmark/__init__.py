@@ -1,9 +1,9 @@
 """固定条件运行、保存和汇总 AsyncSim benchmark。"""
 
 from async_benchmark.profile_loader import (
-    CommandProfile,
     AsyncProfile,
     ClockProfile,
+    CommandProfile,
     ProfileValidationError,
     StreamProfile,
     dump_profile,
